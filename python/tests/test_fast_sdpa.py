@@ -2243,6 +2243,43 @@ class TestFastSDPA(mlx_tests.MLXTestCase):
                 out = nested(fast_attn)
                 self.assertTrue(mx.allclose(ref, out, atol=5e-2, rtol=5e-2))
 
+    def test_sdpa_grad_frozen_sinks(self):
+        # Gradients of q, k and v with sinks that are not differentiated
+        D = 64
+        scale = D**-0.5
+        tolerances = {mx.float32: 1e-4, mx.float16: 1e-2}
+        for dtype, mask in product((mx.float32, mx.float16), (None, "causal")):
+            with self.subTest(dtype=dtype, mask=mask):
+                q = mx.random.normal((2, 4, 128, D), dtype)
+                k = mx.random.normal((2, 2, 128, D), dtype)
+                v = mx.random.normal((2, 2, 128, D), dtype)
+                # Large enough that ignoring the sinks changes the gradients
+                sinks = (4 + mx.random.normal((4,))).astype(dtype)
+                cotan = mx.random.normal(q.shape, dtype)
+
+                def ref_attn(q, k, v):
+                    return mlx_ref_attn(
+                        q.astype(mx.float32),
+                        k.astype(mx.float32),
+                        v.astype(mx.float32),
+                        scale=scale,
+                        mask=mask,
+                        sinks=sinks.astype(mx.float32),
+                    )
+
+                def fast_attn(q, k, v):
+                    return mx.fast.scaled_dot_product_attention(
+                        q, k, v, scale=scale, mask=mask, sinks=sinks
+                    )
+
+                _, ref = mx.vjp(ref_attn, [q, k, v], [cotan.astype(mx.float32)])
+                _, out = mx.vjp(fast_attn, [q, k, v], [cotan])
+                tol = tolerances[dtype]
+                for r, o in zip(ref, out):
+                    self.assertTrue(
+                        mx.allclose(r, o.astype(mx.float32), atol=tol, rtol=tol)
+                    )
+
     def test_sdpa_vector_broadcast_kv(self):
         D = 64
         q = mx.random.normal((1, 8, 1, D), mx.float16)
