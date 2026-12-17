@@ -2084,10 +2084,11 @@ void ScaledDotProductAttentionVJP::eval_gpu(
   auto& s = stream();
   auto& d = metal::device(s.device);
 
-  if (has_sinks_) {
-    throw std::runtime_error(
-        "[ScaledDotProductAttentionVJP] NYI: attention sinks");
-  }
+  // Sinks need no special handling here. The forward lse already includes the
+  // sink term, so P = exp(scale * S - lse) is the sink-normalized softmax over
+  // the keys, and the dq, dk, dv formulas are unchanged. Gradients of the
+  // sinks themselves are computed by the fallback (see
+  // ScaledDotProductAttention::vjp).
 
   // Return 0s if q or k is empty
   if (inputs[0].size() == 0 || inputs[1].size() == 0) {
