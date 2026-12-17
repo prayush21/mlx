@@ -1,0 +1,48 @@
+# Temporary workflow on prayush21/mlx only (not part of the upstream PR).
+# Builds a self-contained macOS arm64 wheel of this branch and attaches it
+# to a release so it can be installed and tested on a Mac with a Metal GPU.
+name: Build test wheel (5168)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [wheel-build-5168]
+
+permissions:
+  contents: write
+
+jobs:
+  wheel:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk macosx metal --version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build wheel
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '26.0'
+          CMAKE_BUILD_PARALLEL_LEVEL: '4'
+        run: |
+          python -m pip install -U pip setuptools wheel nanobind cmake
+          python -m pip wheel . -w dist --no-deps -v 2>&1 | tail -40
+          ls -la dist
+      - name: CPU-side sanity (no GPU on hosted runners)
+        run: |
+          python -m pip install dist/*.whl numpy pytest
+          python -c "import mlx.core as mx; print(mx.__version__, mx.metal.is_available())"
+          cd python/tests && python -m pytest -q test_fast_sdpa.py -k frozen_sinks || true
+      - name: Publish wheel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=test-wheel-5168-${{ github.run_number }}
+          gh release create "$tag" dist/*.whl --prerelease \
+            --title "Test wheel for #5168 (run ${{ github.run_number }})" \
+            --notes "Built from ${{ github.sha }} for local testing only." \
+            --target ${{ github.sha }}
